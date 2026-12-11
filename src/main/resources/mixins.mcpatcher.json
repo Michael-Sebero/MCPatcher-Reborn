@@ -1,0 +1,31 @@
+{
+  "required": true,
+  "minVersion": "0.7.11",
+  "package": "com.michaelsebero.mcpatcher.mixin",
+  "compatibilityLevel": "JAVA_8",
+  "refmap": "mixins.mcpatcher.refmap.json",
+  "injectors": {
+    "defaultRequire": 1
+  },
+  "client": [
+    "MixinBiomeColorHelper",
+    "MixinBlock",
+    "MixinBlockColors",
+    "MixinBlockModelRenderer",
+    "MixinEntity",
+    "MixinEntityRenderer",
+    "MixinForgeHooksClient",
+    "MixinGuiMainMenu",
+    "MixinGuiScreen",
+    "MixinModelHorse",
+    "MixinModelRenderer",
+    "MixinRenderGlobal",
+    "MixinRenderItem",
+    "MixinRenderManager",
+    "MixinTextureManager",
+    "MixinTextureMap",
+    "MixinTileEntityRendererDispatcher",
+    "MixinWorld",
+    "MixinWorldProvider"
+  ]
+}

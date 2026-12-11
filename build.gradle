@@ -1,0 +1,123 @@
+plugins {
+    id 'java'
+    id 'com.gtnewhorizons.retrofuturagradle' version '2.0.3'
+}
+
+version = mod_version
+group = mod_group
+
+base {
+    archivesName = mod_archives_name
+}
+
+java {
+    // Forge 1.12.2 runs on Java 8; Gradle itself may run on any newer JDK.
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(8)
+    }
+    withSourcesJar()
+}
+
+def corePlugin = 'com.michaelsebero.mcpatcher.core.MCPatcherPlugin'
+
+minecraft {
+    mcVersion = mc_version
+    mcpMappingChannel = mcp_mapping_channel
+    mcpMappingVersion = mcp_mapping_version
+    username = 'Developer'
+    extraRunJvmArguments.add("-Dfml.coreMods.load=${corePlugin}".toString())
+    extraRunJvmArguments.add('-Dmixin.hotSwap=true')
+    extraRunJvmArguments.add('-Dmixin.checks.interfaces=true')
+}
+
+repositories {
+    mavenCentral()
+    maven {
+        name = 'CleanroomMC'
+        url = 'https://maven.cleanroommc.com'
+    }
+    maven {
+        name = 'SpongePowered'
+        url = 'https://repo.spongepowered.org/maven'
+    }
+}
+
+dependencies {
+    // MixinBooter is a runtime requirement (installed by the player), not bundled.
+    def mixinBooter = modUtils.enableMixins('zone.rong:mixinbooter:10.5', 'mixins.mcpatcher.refmap.json')
+    compileOnly(mixinBooter) { transitive = false }
+    runtimeOnly(mixinBooter) { transitive = false }
+
+    annotationProcessor 'org.ow2.asm:asm-debug-all:5.2'
+    annotationProcessor 'com.google.guava:guava:32.1.2-jre'
+    annotationProcessor 'com.google.code.gson:gson:2.8.9'
+    annotationProcessor(mixinBooter) { transitive = false }
+
+    testImplementation 'com.google.code.gson:gson:2.8.0'
+}
+
+jar {
+    manifest {
+        attributes(
+            'FMLCorePlugin': corePlugin,
+            'FMLCorePluginContainsFMLMod': 'true',
+            'ForceLoadAsMod': 'true'
+        )
+    }
+}
+
+// mixins.mcpatcher.json must list exactly the mixin classes in the code: a stale entry
+// crashes the game at launch, so fail the build instead.
+def checkMixinConfig = tasks.register('checkMixinConfig') {
+    def config = file('src/main/resources/mixins.mcpatcher.json')
+    def sources = file('src/main/java')
+    inputs.file(config)
+    inputs.dir(sources)
+    doLast {
+        def json = new groovy.json.JsonSlurper().parse(config)
+        def dir = json.package.replace('.', '/')
+        def listed = (json.mixins ?: []) + (json.client ?: []) + (json.server ?: [])
+        def missing = listed.findAll { !new File(sources, "${dir}/${it.replace('.', '/')}.java").exists() }
+        if (missing) {
+            throw new GradleException("mixins.mcpatcher.json lists mixins that do not exist: ${missing}")
+        }
+        def mixinDir = new File(sources, dir)
+        def present = []
+        mixinDir.eachFileRecurse(groovy.io.FileType.FILES) { f ->
+            if (f.name.endsWith('.java')) {
+                present << mixinDir.toPath().relativize(f.toPath()).toString().replace(File.separator, '.').replaceAll(/\.java$/, '')
+            }
+        }
+        def unlisted = present.findAll { !listed.contains(it) }
+        if (unlisted) {
+            throw new GradleException("Mixin classes missing from mixins.mcpatcher.json: ${unlisted}")
+        }
+    }
+}
+
+processResources {
+    dependsOn checkMixinConfig
+    inputs.property 'version', project.version
+    inputs.property 'mcversion', mc_version
+    filesMatching('mcmod.info') {
+        expand 'version': project.version, 'mcversion': mc_version
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+// The core tests use a small self-contained runner (no test framework).
+def coreTest = tasks.register('coreTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs the Minecraft-independent core tests.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.michaelsebero.mcpatcher.cem.core.CoreTestRunner'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(8) }
+}
+tasks.named('check') { dependsOn coreTest }
+
+// No JUnit tests exist; the standard test task would otherwise fail on Gradle 9+.
+tasks.named('test', Test) { failOnNoDiscoveredTests = false }
