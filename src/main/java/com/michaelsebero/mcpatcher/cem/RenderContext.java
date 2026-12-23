@@ -1,6 +1,9 @@
 package com.michaelsebero.mcpatcher.cem;
 
+import com.michaelsebero.mcpatcher.render.RenderState;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.entity.RenderLivingBase;
+import net.minecraft.client.renderer.entity.RenderPlayer;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraftforge.client.event.RenderLivingEvent;
 import net.minecraftforge.fml.common.eventhandler.EventPriority;
@@ -19,6 +22,7 @@ public final class RenderContext {
     private static long lastFrameNanos;
     private static float frameTime = 1.0F / 60.0F;
     private static int frameCounter;
+    private static boolean hand;
 
     private RenderContext() {
     }
@@ -58,6 +62,24 @@ public final class RenderContext {
         partialTicks = 0.0F;
     }
 
+    /** @return {@code true} while the first-person arm is drawn */
+    public static boolean isFirstPersonHand() {
+        return hand;
+    }
+
+    /** The first-person arm is drawn by {@link RenderPlayer} outside an entity render. */
+    public static void beginHand(EntityLivingBase player, RenderPlayer playerRenderer) {
+        RenderState.push(player);
+        begin(player, playerRenderer, Minecraft.getMinecraft().getRenderPartialTicks());
+        hand = true;
+    }
+
+    public static void endHand() {
+        hand = false;
+        end();
+        RenderState.pop();
+    }
+
     /** Forge event subscriber that maintains the context. */
     public static final class EventHandler {
 
@@ -65,7 +87,10 @@ public final class RenderContext {
         @SubscribeEvent(priority = EventPriority.LOWEST)
         public void onRenderLivingPre(RenderLivingEvent.Pre<?> event) {
             begin(event.getEntity(), event.getRenderer(), event.getPartialRenderTick());
-            ModelAnimator.resetPoses(event.getRenderer());
+            // players were reset before their skin layers were shown or hidden (MixinRenderPlayer)
+            if (!(event.getRenderer() instanceof RenderPlayer)) {
+                ModelAnimator.resetPoses(event.getRenderer());
+            }
         }
 
         @SubscribeEvent

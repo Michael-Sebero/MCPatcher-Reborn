@@ -1,0 +1,15 @@
+[
+  {
+    "modid": "mcpatcher",
+    "name": "MCPatcher Reborn",
+    "description": "OptiFine's resource-pack features without shaders: random entity textures, custom entity models, emissive textures, connected textures, custom items, custom colors, custom sky, animations, GUIs, fonts, natural textures, better grass and random entity sounds.",
+    "version": "${version}",
+    "mcversion": "${mcversion}",
+    "url": "https://github.com/Michael-Sebero/MCPatcher-Reborn",
+    "authorList": ["Michael Sebero"],
+    "credits": "Format compatibility with MCPatcher, OptiFine, Entity Model Features and Entity Sound Features",
+    "logoFile": "",
+    "screenshots": [],
+    "dependencies": ["mixinbooter"]
+  }
+]

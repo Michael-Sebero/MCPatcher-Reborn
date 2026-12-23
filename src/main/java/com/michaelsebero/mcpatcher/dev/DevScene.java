@@ -1,16 +1,34 @@
 package com.michaelsebero.mcpatcher.dev;
 
 import com.michaelsebero.mcpatcher.util.MCPLog;
+import com.mojang.authlib.GameProfile;
+import net.minecraft.block.BlockBed;
+import net.minecraft.block.BlockHorizontal;
+import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.entity.EntityOtherPlayerMP;
 import net.minecraft.client.gui.GuiMainMenu;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityAgeable;
 import net.minecraft.entity.EntityList;
 import net.minecraft.entity.EntityLiving;
+import net.minecraft.entity.EntityLivingBase;
+import net.minecraft.entity.item.EntityArmorStand;
 import net.minecraft.entity.player.EntityPlayerMP;
+import net.minecraft.init.Blocks;
+import net.minecraft.init.Enchantments;
+import net.minecraft.init.Items;
+import net.minecraft.inventory.EntityEquipmentSlot;
+import net.minecraft.item.Item;
+import net.minecraft.item.ItemStack;
+import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.nbt.NBTTagFloat;
+import net.minecraft.nbt.NBTTagList;
 import net.minecraft.server.integrated.IntegratedServer;
+import net.minecraft.util.EnumFacing;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.ScreenShotHelper;
+import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.GameType;
 import net.minecraft.world.WorldServer;
 import net.minecraft.world.WorldSettings;
@@ -21,7 +39,10 @@ import net.minecraftforge.fml.common.gameevent.TickEvent;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * Development aid, off unless {@code -Dmcpatcher.devScene=<entity ids>} is set: opens a flat
@@ -29,12 +50,20 @@ import java.util.List;
  * screenshots from a few camera positions into {@code screenshots/devscene-*.png} and quits. Used
  * to check custom entity models without playing.
  * <p>
- * Optional: {@code -Dmcpatcher.devScene.walk=true} leaves the AI on so walk animations show.
+ * Besides entity ids the list takes {@code bed}, {@code player}, {@code player_slim} and
+ * {@code hand} (the first-person arm). {@code +armor} after an id adds enchanted armor and, on
+ * players, stuck arrows; {@code +pumpkin} puts a pumpkin on the head.
+ * <p>
+ * Optional: {@code -Dmcpatcher.devScene.walk=true} leaves the AI on so walk animations show;
+ * {@code -Dmcpatcher.devScene.shots=front,3q} takes only the named shots;
+ * {@code -Dmcpatcher.devScene.compare=true} then turns all resource packs off and takes the shots
+ * again as {@code *-vanilla.png}.
  */
 public final class DevScene {
 
     private static final String WORLD = "mcpatcher-devscene";
     private static final double GROUND = 4.0;
+    private static final String HAND = "hand";
 
     /** Camera presets: x, y, z offsets from the row centre, yaw, pitch, name. */
     private static final Object[][] GROUP_CAMERAS = {
@@ -54,6 +83,9 @@ public final class DevScene {
 
     private final List<String> mobs = new ArrayList<>();
     private final boolean walk;
+    private boolean hand;
+    private boolean compare = Boolean.getBoolean("mcpatcher.devScene.compare");
+    private String suffix = "";
     private int stage;
     private int ticks;
     private int camera;
@@ -61,9 +93,11 @@ public final class DevScene {
     private volatile double originX;
     private volatile double originZ;
 
-    private DevScene(String list, boolean walk) {
+    private DevScene(String list, boolean walk, List<String> shots) {
         for (String id : list.split(",")) {
-            if (!id.trim().isEmpty()) {
+            if (HAND.equals(id.trim())) {
+                hand = true;
+            } else if (!id.trim().isEmpty()) {
                 mobs.add(id.trim());
             }
         }
@@ -80,13 +114,38 @@ public final class DevScene {
                         mobs.get(i) + "-" + close[5]});
             }
         }
+        if (!shots.isEmpty()) {
+            cameras.removeIf(preset -> {
+                String name = (String) preset[5];
+                return !shots.contains(name.substring(name.lastIndexOf('-') + 1));
+            });
+        }
+        if (hand) {
+            cameras.add(new Object[]{centre, 2.0, -7.5, 0.0F, 12.0F, HAND});
+        }
+    }
+
+    private boolean showsHand() {
+        return HAND.equals(cameras.get(Math.min(camera, cameras.size() - 1))[5]);
+    }
+
+    /** The list entry without {@code +armor} or {@code +pumpkin}. */
+    private static String idOf(String mob) {
+        int extra = mob.indexOf('+');
+        return extra < 0 ? mob : mob.substring(0, extra);
+    }
+
+    private static boolean isPlayer(String mob) {
+        return idOf(mob).equals("player") || idOf(mob).equals("player_slim");
     }
 
     /** Registers the scene when the system property asks for it. */
     public static void registerIfRequested() {
         String list = System.getProperty("mcpatcher.devScene");
         if (list != null && !list.isEmpty()) {
-            MinecraftForge.EVENT_BUS.register(new DevScene(list, Boolean.getBoolean("mcpatcher.devScene.walk")));
+            String shots = System.getProperty("mcpatcher.devScene.shots", "");
+            MinecraftForge.EVENT_BUS.register(new DevScene(list, Boolean.getBoolean("mcpatcher.devScene.walk"),
+                    shots.isEmpty() ? Collections.emptyList() : Arrays.asList(shots.split(","))));
             MCPLog.info("Dev scene enabled for {}", list);
         }
     }
@@ -105,8 +164,8 @@ public final class DevScene {
         if (stage >= 2 && mc.world != null && !walk) {
             // AI is off, so nothing turns the body towards the spawn heading on the client
             for (Entity entity : mc.world.loadedEntityList) {
-                if (entity instanceof EntityLiving) {
-                    EntityLiving living = (EntityLiving) entity;
+                if (entity instanceof EntityLiving || entity instanceof EntityOtherPlayerMP) {
+                    EntityLivingBase living = (EntityLivingBase) entity;
                     living.rotationYaw = living.prevRotationYaw = 180.0F;
                     living.renderYawOffset = living.prevRenderYawOffset = 180.0F;
                     living.rotationYawHead = living.prevRotationYawHead = 180.0F;
@@ -126,6 +185,7 @@ public final class DevScene {
             case 1:
                 if (mc.world != null && mc.player != null && mc.getIntegratedServer() != null && ticks > 40) {
                     spawn(mc.getIntegratedServer());
+                    spawnPlayers(mc);
                     mc.gameSettings.hideGUI = true;
                     mc.player.capabilities.isFlying = true;
                     next();
@@ -144,7 +204,14 @@ public final class DevScene {
                 } else if (ticks > 32 && !shotRequested) {
                     camera++;
                     ticks = 0;
-                    if (camera >= cameras.size()) {
+                    if (camera >= cameras.size() && compare) {
+                        compare = false;
+                        suffix = "-vanilla";
+                        camera = 0;
+                        stage = 2;
+                        mc.getResourcePackRepository().setRepositories(new ArrayList<>());
+                        mc.refreshResources();
+                    } else if (camera >= cameras.size()) {
                         MCPLog.info("Dev scene finished");
                         next();
                     }
@@ -177,7 +244,7 @@ public final class DevScene {
         if (event.phase == TickEvent.Phase.END && shotRequested) {
             shotRequested = false;
             Minecraft mc = Minecraft.getMinecraft();
-            String name = "devscene-" + cameras.get(camera)[5] + ".png";
+            String name = "devscene-" + cameras.get(camera)[5] + suffix + ".png";
             ScreenShotHelper.saveScreenshot(mc.gameDir, name, mc.displayWidth, mc.displayHeight, mc.getFramebuffer());
             MCPLog.info("Dev scene screenshot {} ({} entities)", name, mc.world.loadedEntityList.size());
         }
@@ -186,6 +253,60 @@ public final class DevScene {
     private void next() {
         stage++;
         ticks = 0;
+    }
+
+    /** Players only exist on the client: other players that never move. */
+    private void spawnPlayers(Minecraft mc) {
+        BlockPos origin = mc.world.getSpawnPoint();
+        for (int i = 0; i < mobs.size(); i++) {
+            if (isPlayer(mobs.get(i))) {
+                // the default skin is slim for odd UUID hashes
+                long id = i * 2L + (idOf(mobs.get(i)).equals("player_slim") ? 1 : 0);
+                EntityOtherPlayerMP player = new EntityOtherPlayerMP(mc.world,
+                        new GameProfile(new UUID(0L, id), "Player" + i));
+                player.setPositionAndRotation(origin.getX() + 0.5 + i * 3.0, GROUND, origin.getZ() + 0.5, 180.0F, 0.0F);
+                equip(player, mobs.get(i));
+                if (mobs.get(i).endsWith("+armor")) {
+                    player.setArrowCountInEntity(12);
+                }
+                mc.world.addEntityToWorld(-1000 - i, player);
+            }
+        }
+    }
+
+    private static void equip(EntityLivingBase entity, String mob) {
+        if (mob.endsWith("+armor")) {
+            Item[] armor = {Items.IRON_HELMET, Items.LEATHER_CHESTPLATE, Items.IRON_LEGGINGS, Items.DIAMOND_BOOTS};
+            for (Item item : armor) {
+                ItemStack stack = new ItemStack(item);
+                if (item == Items.DIAMOND_BOOTS) {
+                    stack.addEnchantment(Enchantments.PROTECTION, 1);
+                }
+                entity.setItemStackToSlot(EntityLiving.getSlotForItemStack(stack), stack);
+            }
+        } else if (mob.endsWith("+pumpkin")) {
+            entity.setItemStackToSlot(EntityEquipmentSlot.HEAD, new ItemStack(Blocks.PUMPKIN));
+        }
+    }
+
+    /** Turned head and raised arm, so parts that ignore the pose stand out. */
+    private static void pose(EntityArmorStand stand) {
+        NBTTagCompound tag = stand.writeToNBT(new NBTTagCompound());
+        tag.setBoolean("ShowArms", true);
+        NBTTagCompound pose = new NBTTagCompound();
+        pose.setTag("Head", angles(0.0F, 40.0F, 0.0F));
+        pose.setTag("RightArm", angles(-90.0F, 0.0F, 0.0F));
+        pose.setTag("LeftArm", angles(0.0F, 0.0F, -40.0F));
+        tag.setTag("Pose", pose);
+        stand.readFromNBT(tag);
+    }
+
+    private static NBTTagList angles(float x, float y, float z) {
+        NBTTagList list = new NBTTagList();
+        list.appendTag(new NBTTagFloat(x));
+        list.appendTag(new NBTTagFloat(y));
+        list.appendTag(new NBTTagFloat(z));
+        return list;
     }
 
     /** Keeps the camera at the current preset; the move goes through the server, which owns it. */
@@ -197,12 +318,15 @@ public final class DevScene {
         double z = originZ + (Double) preset[2];
         float yaw = (Float) preset[3];
         float pitch = (Float) preset[4];
+        // spectators have no visible hand
+        GameType mode = showsHand() ? GameType.CREATIVE : GameType.SPECTATOR;
+        mc.gameSettings.hideGUI = !showsHand();
         IntegratedServer server = mc.getIntegratedServer();
         if (server != null && ticks % 5 == 1) {
             server.addScheduledTask(() -> {
                 for (EntityPlayerMP player : server.getPlayerList().getPlayers()) {
-                    if (player.interactionManager.getGameType() != GameType.SPECTATOR) {
-                        player.setGameType(GameType.SPECTATOR);
+                    if (player.interactionManager.getGameType() != mode) {
+                        player.setGameType(mode);
                     }
                     player.capabilities.isFlying = true;
                     player.connection.setPlayerLocation(x, y, z, yaw, pitch);
@@ -231,9 +355,19 @@ public final class DevScene {
             world.getGameRules().setOrCreateGameRule("doMobSpawning", "false");
             world.getGameRules().setOrCreateGameRule("doWeatherCycle", "false");
             for (int i = 0; i < mobs.size(); i++) {
+                if (isPlayer(mobs.get(i))) {
+                    continue;
+                }
+                if (mobs.get(i).equals("bed")) {
+                    BlockPos foot = new BlockPos(originX + i * 3.0, GROUND, originZ);
+                    IBlockState bed = Blocks.BED.getDefaultState().withProperty(BlockHorizontal.FACING, EnumFacing.SOUTH);
+                    world.setBlockState(foot, bed.withProperty(BlockBed.PART, BlockBed.EnumPartType.FOOT), 2);
+                    world.setBlockState(foot.south(), bed.withProperty(BlockBed.PART, BlockBed.EnumPartType.HEAD), 2);
+                    continue;
+                }
                 for (int row = 0; row < 2; row++) {
                     // 1.13+ names of entities whose 1.12 id differs
-                    String id = mobs.get(i);
+                    String id = idOf(mobs.get(i));
                     id = "iron_golem".equals(id) ? "villager_golem" : "snow_golem".equals(id) ? "snowman"
                             : "evoker".equals(id) ? "evocation_illager" : "vindicator".equals(id) ? "vindication_illager"
                             : "illusioner".equals(id) ? "illusion_illager" : "zombified_piglin".equals(id) ? "zombie_pigman"
@@ -257,6 +391,12 @@ public final class DevScene {
                         living.renderYawOffset = 180.0F;
                         living.enablePersistence();
                         living.setNoAI(!walk);
+                    }
+                    if (entity instanceof EntityArmorStand) {
+                        pose((EntityArmorStand) entity);
+                    }
+                    if (entity instanceof EntityLivingBase) {
+                        equip((EntityLivingBase) entity, mobs.get(i));
                     }
                     boolean spawned = world.spawnEntity(entity);
                     if (!spawned) {

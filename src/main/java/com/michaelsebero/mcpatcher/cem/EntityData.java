@@ -152,6 +152,8 @@ public final class EntityData implements EntityDataSource {
                 return bool(!e.getHeldItem(hand(e, EnumHandSide.RIGHT)).isEmpty());
             case IS_HOLDING_ITEM_LEFT:
                 return bool(!e.getHeldItem(hand(e, EnumHandSide.LEFT)).isEmpty());
+            case IS_FIRST_PERSON_HAND:
+                return bool(RenderContext.isFirstPersonHand());
             case IS_HOVERED:
                 return bool(Minecraft.getMinecraft().pointedEntity == e);
             default:
@@ -276,7 +278,8 @@ public final class EntityData implements EntityDataSource {
             return MODEL_SCALE;
         }
         EntityLivingBase e = RenderContext.getEntity();
-        if (e == null) {
+        // vanilla poses the first-person arm with all parameters 0
+        if (e == null || RenderContext.isFirstPersonHand()) {
             return 0.0F;
         }
         float pt = RenderContext.getPartialTicks();

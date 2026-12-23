@@ -61,6 +61,10 @@ public final class ModelAnimator {
     private static final Map<Entity, Map<RandomProperties, int[]>> RULE_CACHE = new WeakHashMap<>();
     private static final int RULE_REFRESH_TICKS = 10;
     private int traceCountdown;
+    /** Records what the animations change, for the armor; {@code null} if there is none. */
+    @Nullable
+    private BipedPose recorded;
+    private boolean armor;
 
     /**
      * @param parts every vanilla, virtual and custom part of the model, whose current pose is its
@@ -79,6 +83,24 @@ public final class ModelAnimator {
         this.root = root;
         for (ModelRenderer part : parts) {
             defaults.add(new Pose(part));
+        }
+    }
+
+    void record(BipedPose pose) {
+        recorded = pose;
+    }
+
+    /** Marks an armor model: its pose starts over every time the model is drawn. */
+    void setArmor() {
+        armor = true;
+    }
+
+    /** Called when a biped model starts drawing, before the vanilla pose is set. */
+    public void onModelRender() {
+        if (armor) {
+            for (Pose pose : defaults) {
+                pose.restorePose();
+            }
         }
     }
 
@@ -106,10 +128,13 @@ public final class ModelAnimator {
     }
 
     /** Puts every part of the models drawn by {@code renderer} back to its default pose. */
-    static void resetPoses(Object renderer) {
+    public static void resetPoses(Object renderer) {
         List<ModelAnimator> animators = BY_RENDERER.get(renderer);
         if (animators != null) {
             for (ModelAnimator animator : animators) {
+                if (animator.recorded != null) {
+                    animator.recorded.clear();
+                }
                 for (Pose pose : animator.defaults) {
                     pose.restore();
                 }
@@ -147,10 +172,17 @@ public final class ModelAnimator {
             CemLog.LOG.info(out.toString());
             return;
         }
+        if (recorded != null) {
+            recorded.capture();
+        }
         for (AnimationProgram program : programs) {
             program.run();
         }
-        if (root != null && root.childModels != null && !root.childModels.isEmpty()) {
+        if (recorded != null) {
+            recorded.measure();
+        }
+        if (root != null && root.childModels != null && !root.childModels.isEmpty()
+                && !RenderContext.isFirstPersonHand()) {
             root.render(scale);
         }
     }
@@ -194,6 +226,12 @@ public final class ModelAnimator {
         }
 
         void restore() {
+            restorePose();
+            part.showModel = show;
+        }
+
+        /** Leaves the visibility, which the armor layer sets per slot before drawing. */
+        void restorePose() {
             part.rotationPointX = x;
             part.rotationPointY = y;
             part.rotationPointZ = z;
@@ -206,7 +244,6 @@ public final class ModelAnimator {
             scaled.mcpatcher$setScale(0, sx);
             scaled.mcpatcher$setScale(1, sy);
             scaled.mcpatcher$setScale(2, sz);
-            part.showModel = show;
             scaled.mcpatcher$setBoxesVisible(boxes);
         }
     }

@@ -1,6 +1,10 @@
 package com.michaelsebero.mcpatcher.render;
 
 import com.michaelsebero.mcpatcher.random.Subject;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.GlStateManager;
+import net.minecraft.client.renderer.texture.ITextureObject;
+import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.entity.Entity;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.ResourceLocation;
@@ -69,6 +73,20 @@ public final class RenderState {
     @Nullable
     public static ResourceLocation lastTexture() {
         return current == null ? null : current.lastTexture;
+    }
+
+    /** Binds a texture returned by {@link #lastTexture()} again, without redirecting it a second time. */
+    public static void rebind(ResourceLocation texture) {
+        TextureManager textures = Minecraft.getMinecraft().getTextureManager();
+        ITextureObject object = textures.getTexture(texture);
+        if (object == null) {
+            textures.bindTexture(texture);
+            return;
+        }
+        GlStateManager.bindTexture(object.getGlTextureId());
+        if (current != null) {
+            current.lastTexture = texture;
+        }
     }
 
     private static final class Frame {

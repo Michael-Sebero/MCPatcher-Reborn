@@ -50,6 +50,7 @@ public final class CemReloader implements IResourceManagerReloadListener {
         Map<Class<?>, Object> entityMap = rendererMap(ENTITY_RENDER_MAP, renderManager);
         Map<Class<?>, Object> blockMap = rendererMap(BLOCK_RENDER_MAP, TileEntityRendererDispatcher.instance);
 
+        Installers.EDITS.undoAll();
         if (entityMap != null) {
             entitySwapper.restore(entityMap);
         }
@@ -65,14 +66,15 @@ public final class CemReloader implements IResourceManagerReloadListener {
             return;
         }
 
-        ModelLoadSession session = new ModelLoadSession(new MinecraftResourceReader(resourceManager), renderManager);
+        ModelLoadSession session = new ModelLoadSession(new MinecraftResourceReader(resourceManager), renderManager,
+                entityMap);
         for (ModelAdapter adapter : ModelAdapters.all()) {
             if ((adapter.isEntity() ? entityMap : blockMap) != null) {
                 session.load(adapter);
             }
         }
 
-        int installed = 0;
+        int installed = session.getEditedRenderers().size();
         for (Map.Entry<Class<?>, Object> replacement : session.getEntityRenderers().entrySet()) {
             entitySwapper.install(entityMap, replacement.getKey(), replacement.getValue());
             installed++;

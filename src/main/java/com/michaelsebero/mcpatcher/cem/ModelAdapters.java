@@ -2,6 +2,7 @@ package com.michaelsebero.mcpatcher.cem;
 
 import com.michaelsebero.mcpatcher.util.FieldRef;
 import com.michaelsebero.mcpatcher.util.Reflect;
+import net.minecraft.client.entity.AbstractClientPlayer;
 import net.minecraft.client.model.*;
 import net.minecraft.client.renderer.entity.*;
 import net.minecraft.client.renderer.tileentity.*;
@@ -17,6 +18,7 @@ import net.minecraft.entity.projectile.EntityShulkerBullet;
 import net.minecraft.entity.projectile.EntityWitherSkull;
 import net.minecraft.tileentity.*;
 
+import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -35,6 +37,9 @@ public final class ModelAdapters {
 
     static {
         registerEntities();
+        registerPlayers();
+        // after the main models, whose renderers the armor models go into
+        registerArmor();
         registerBlockEntities();
     }
 
@@ -60,7 +65,8 @@ public final class ModelAdapters {
     // ------------------------------------------------------------------ entities
 
     private static void registerEntities() {
-        entity("armor_stand", EntityArmorStand.class, 0.7F, ModelArmorStand.class, ModelArmorStand::new)
+        entity("armor_stand", EntityArmorStand.class, 0.0F, ModelArmorStand.class, ModelArmorStand::new)
+                .with(ModelAdapters::biped)
                 .part("right", m -> m.standRightSide)
                 .part("left", m -> m.standLeftSide)
                 .part("waist", m -> m.standWaist)
@@ -410,6 +416,70 @@ public final class ModelAdapters {
                 .renderer(renderer, Installers.field(RenderMinecart.class, "modelMinecart", "field_77013_a"));
     }
 
+    private static void registerPlayers() {
+        player("player", "default", false).renderer(null, Installers.MAIN);
+        player("player_slim", "slim", true).alias("player").renderer(null, Installers.MAIN);
+    }
+
+    private static Builder<ModelPlayer> player(String name, String skinType, boolean slim) {
+        return new Builder<>(name, ModelAdapter.Kind.PLAYER, AbstractClientPlayer.class, 0.5F, ModelPlayer.class,
+                () -> new ModelPlayer(0.0F, slim))
+                .skin(skinType)
+                .with(ModelAdapters::biped)
+                .part("left_sleeve", m -> m.bipedLeftArmwear)
+                .part("right_sleeve", m -> m.bipedRightArmwear)
+                .part("left_pants", m -> m.bipedLeftLegwear)
+                .part("right_pants", m -> m.bipedRightLegwear)
+                .part("jacket", m -> m.bipedBodyWear)
+                .field("cloak", "bipedCape", "field_178729_w")
+                .field("ear", "bipedDeadmau5Head", "field_178736_x");
+    }
+
+    private static void registerArmor() {
+        armor("armor_stand", EntityArmorStand.class, null, ModelArmorStandArmor.class, ModelArmorStandArmor::new);
+        armor("giant", EntityGiantZombie.class, null, ModelZombie.class, size -> new ModelZombie(size, true));
+        armor("husk", EntityHusk.class, null, ModelZombie.class, size -> new ModelZombie(size, true));
+        armor("zombie_pigman", EntityPigZombie.class, null, ModelZombie.class, size -> new ModelZombie(size, true),
+                "zombified_piglin");
+        armor("skeleton", EntitySkeleton.class, null, ModelSkeleton.class, size -> new ModelSkeleton(size, true));
+        armor("stray", EntityStray.class, null, ModelSkeleton.class, size -> new ModelSkeleton(size, true));
+        armor("wither_skeleton", EntityWitherSkeleton.class, null, ModelSkeleton.class,
+                size -> new ModelSkeleton(size, true));
+        armor("zombie", EntityZombie.class, null, ModelZombie.class, size -> new ModelZombie(size, true));
+        armor("zombie_villager", EntityZombieVillager.class, null, ModelZombieVillager.class,
+                size -> new ModelZombieVillager(size, 0.0F, true));
+        armor("player", AbstractClientPlayer.class, "default", ModelBiped.class, ModelBiped::new);
+        armor("player_slim", AbstractClientPlayer.class, "slim", ModelBiped.class, ModelBiped::new, "player");
+    }
+
+    /**
+     * {@code <name>_inner_armor} and {@code <name>_outer_armor}, the names Entity Model Features
+     * uses. Without such a file the {@code fallbacks} are tried, then {@code inner_armor} and
+     * {@code outer_armor}.
+     */
+    private static <M extends ModelBiped> void armor(String name, Class<? extends Entity> entityClass,
+                                                     @Nullable String skinType, Class<M> modelClass,
+                                                     Function<Float, M> factory, String... fallbacks) {
+        armorModel(name, "inner_armor", entityClass, skinType, modelClass, () -> factory.apply(0.5F),
+                Installers.INNER_ARMOR, fallbacks);
+        armorModel(name, "outer_armor", entityClass, skinType, modelClass, () -> factory.apply(1.0F),
+                Installers.OUTER_ARMOR, fallbacks);
+    }
+
+    private static <M extends ModelBiped> void armorModel(String name, String model,
+                                                          Class<? extends Entity> entityClass,
+                                                          @Nullable String skinType, Class<M> modelClass,
+                                                          Supplier<M> factory, ModelAdapter.ModelInstaller installer,
+                                                          String... fallbacks) {
+        Builder<M> builder = new Builder<>(name + "_" + model, ModelAdapter.Kind.ARMOR, entityClass, 0.0F,
+                modelClass, factory);
+        builder.skin(skinType).with(ModelAdapters::biped);
+        for (String fallback : fallbacks) {
+            builder.alias(fallback + "_" + model);
+        }
+        builder.alias(model).renderer(null, installer);
+    }
+
     // ------------------------------------------------------------------ block entities
 
     private static void registerBlockEntities() {
@@ -419,6 +489,15 @@ public final class ModelAdapters {
                 .part("top", m -> m.bannerTop)
                 .renderer(blockRenderer(TileEntityBannerRenderer::new),
                         Installers.field(TileEntityBannerRenderer.class, "bannerModel", "field_178465_e"));
+        block("bed", TileEntityBed.class, ModelBed.class, ModelBed::new)
+                .part("head", m -> m.headPiece)
+                .part("foot", m -> m.footPiece)
+                .part("leg1", m -> m.legs[0])
+                .part("leg2", m -> m.legs[1])
+                .part("leg3", m -> m.legs[2])
+                .part("leg4", m -> m.legs[3])
+                .renderer(blockRenderer(TileEntityBedRenderer::new),
+                        Installers.field(TileEntityBedRenderer.class, "model", "field_193849_d"));
         block("book", TileEntityEnchantmentTable.class, ModelBook.class, ModelBook::new)
                 .part("cover_right", m -> m.coverRight)
                 .part("cover_left", m -> m.coverLeft)
@@ -685,6 +764,7 @@ public final class ModelAdapters {
         private final List<String> aliases = new ArrayList<>();
         private final Map<String, String> textureHints = new LinkedHashMap<>();
         private BiConsumer<ModelBase, Entity> poseHook;
+        private String skinType;
 
         Builder(String name, ModelAdapter.Kind kind, Class<?> targetClass, float shadowSize,
                 Class<M> modelClass, Supplier<M> factory) {
@@ -714,6 +794,12 @@ public final class ModelAdapters {
          */
         Builder<M> textureHint(String fileName, String texture) {
             textureHints.put(fileName, texture);
+            return this;
+        }
+
+        /** See {@link ModelAdapter#getSkinType}. */
+        Builder<M> skin(@Nullable String type) {
+            skinType = type;
             return this;
         }
 
@@ -798,9 +884,10 @@ public final class ModelAdapters {
             return this;
         }
 
-        void renderer(ModelAdapter.RendererFactory rendererFactory, ModelAdapter.ModelInstaller installer) {
+        /** @param rendererFactory {@code null} for models that go into an existing renderer */
+        void renderer(@Nullable ModelAdapter.RendererFactory rendererFactory, ModelAdapter.ModelInstaller installer) {
             register(new ModelAdapter(name, kind, targetClass, shadowSize, factory, parts,
-                    rendererFactory, installer, aliases, textureHints, poseHook));
+                    rendererFactory, installer, aliases, textureHints, poseHook, skinType));
         }
 
         private static ModelRenderer asPart(Object value) {

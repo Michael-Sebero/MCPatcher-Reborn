@@ -62,6 +62,16 @@ a clean-room implementation written against the documented file formats.
 - **Mobs:** every 1.12 mob OptiFine supports, plus `parrot`, `illusioner`, `giant`,
   `elder_guardian` and the layer models `pig_saddle`, `creeper_charge`, `slime_outer`,
   `stray_outer` and `llama_decor`.
+- **Armor stands and beds:** `armor_stand` has the biped parts (`head`, `body`, `left_arm`, …)
+  besides `right`, `left`, `waist` and `base`; `bed` has `head`, `foot` and `leg1` to `leg4`.
+- **Players:** `player` and `player_slim` (which falls back to `player`), with the biped parts
+  plus `left_sleeve`, `right_sleeve`, `left_pants`, `right_pants`, `jacket`, `cloak` and `ear`.
+  The first-person arm uses the model too; animations can test `is_first_person_hand`.
+- **Armor:** `<name>_inner_armor` (leggings) and `<name>_outer_armor` (the rest), with the biped
+  parts, for `player`, `player_slim`, `armor_stand`, `zombie`, `husk`, `zombie_villager`,
+  `zombie_pigman`, `giant`, `skeleton`, `stray` and `wither_skeleton`. `inner_armor` and
+  `outer_armor` apply to all of them. Armor follows the animations of the model under it, except
+  for armor models that come from other mods.
 - **Packs made for newer versions:** newer file names are accepted when the 1.12 name has no
   file (`evoker`, `vindicator`, `zombified_piglin`, the last with its newer texture when the
   pack ships it). Newer part names are mapped to the 1.12 parts: `root`, villager and witch

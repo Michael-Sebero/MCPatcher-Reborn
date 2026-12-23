@@ -15,7 +15,11 @@ public final class ModelAdapter {
 
     public enum Kind {
         ENTITY,
-        BLOCK_ENTITY
+        BLOCK_ENTITY,
+        /** Main model of one of the two player renderers, which are modified in place. */
+        PLAYER,
+        /** Armor model of a biped's renderer, which is modified in place. */
+        ARMOR
     }
 
     /** Creates a fresh vanilla renderer. Block-entity renderers ignore the render manager. */
@@ -43,12 +47,16 @@ public final class ModelAdapter {
     private final java.util.Map<String, String> textureHints;
     @javax.annotation.Nullable
     private final java.util.function.BiConsumer<ModelBase, net.minecraft.entity.Entity> poseHook;
+    @javax.annotation.Nullable
+    private final String skinType;
 
     ModelAdapter(String name, Kind kind, Class<?> targetClass, float defaultShadowSize,
                  Supplier<? extends ModelBase> modelFactory, PartTable parts,
                  RendererFactory rendererFactory, ModelInstaller installer, List<String> aliases,
                  java.util.Map<String, String> textureHints,
-                 @javax.annotation.Nullable java.util.function.BiConsumer<ModelBase, net.minecraft.entity.Entity> poseHook) {
+                 @javax.annotation.Nullable java.util.function.BiConsumer<ModelBase, net.minecraft.entity.Entity> poseHook,
+                 @javax.annotation.Nullable String skinType) {
+        this.skinType = skinType;
         List<String> names = new java.util.ArrayList<>();
         names.add(name);
         names.addAll(aliases);
@@ -98,8 +106,33 @@ public final class ModelAdapter {
         return poseHook;
     }
 
+    /** {@code false} for block entities, which have no render parameters. */
     public boolean isEntity() {
-        return kind == Kind.ENTITY;
+        return kind != Kind.BLOCK_ENTITY;
+    }
+
+    public boolean isPlayer() {
+        return kind == Kind.PLAYER;
+    }
+
+    public boolean isArmor() {
+        return kind == Kind.ARMOR;
+    }
+
+    /** @return {@code true} if the model goes into a new renderer, {@code false} if into the existing one */
+    public boolean replacesRenderer() {
+        return kind == Kind.ENTITY || kind == Kind.BLOCK_ENTITY;
+    }
+
+    /** @return {@code true} for a renderer's main model, {@code false} for the model of a layer */
+    public boolean isMainModel() {
+        return installer == Installers.MAIN;
+    }
+
+    /** The key in {@code RenderManager.getSkinMap()} for players and their armor, else {@code null}. */
+    @javax.annotation.Nullable
+    public String getSkinType() {
+        return skinType;
     }
 
     /** Entity or block-entity class whose renderer is replaced. */

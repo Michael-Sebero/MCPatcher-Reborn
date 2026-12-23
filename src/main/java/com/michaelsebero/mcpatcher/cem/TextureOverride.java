@@ -1,31 +1,20 @@
 package com.michaelsebero.mcpatcher.cem;
 
-import com.michaelsebero.mcpatcher.util.FieldRef;
-import com.michaelsebero.mcpatcher.util.Reflect;
-import net.minecraft.client.renderer.entity.Render;
-import net.minecraft.client.renderer.entity.RenderLivingBase;
-import net.minecraft.entity.Entity;
-import net.minecraft.entity.EntityLivingBase;
+import com.michaelsebero.mcpatcher.render.RenderState;
+import com.michaelsebero.mcpatcher.util.EntityTextures;
+import net.minecraft.client.Minecraft;
 import net.minecraft.util.ResourceLocation;
 
-import java.lang.invoke.MethodHandle;
-import java.lang.invoke.MethodHandles;
-import java.lang.invoke.MethodType;
-import java.lang.reflect.Method;
+import javax.annotation.Nullable;
 
 /**
- * Custom texture of a {@code .jem} file for living-entity adapters (spec 8.3). The entity's normal
- * texture is obtained through the renderer's protected {@code getEntityTexture}, resolved once
- * into a {@link MethodHandle}.
+ * Custom texture of a {@code .jem} file (spec 8.3), bound while a custom bone is drawn. Afterwards
+ * the texture that was bound before is bound again: the entity's, the armor's or the block entity's.
  */
 final class TextureOverride {
 
-    private static final MethodType GET_TEXTURE_TYPE =
-            MethodType.methodType(ResourceLocation.class, Render.class, Entity.class);
-
-    private static MethodHandle getEntityTexture;
-    private static boolean lookedUp;
-    private static boolean broken;
+    private static final String GLINT = "textures/misc/enchanted_item_glint.png";
+    private static final String BREAKING = "textures/blocks/destroy_stage_";
 
     private final ResourceLocation texture;
 
@@ -33,57 +22,27 @@ final class TextureOverride {
         this.texture = texture;
     }
 
-    /** @return {@code true} if the renderer's normal texture can be determined (warns once if not) */
-    static boolean isSupported() {
-        if (!lookedUp) {
-            lookedUp = true;
-            Method method = Reflect.findMethod(Render.class, "getEntityTexture", "func_110775_a", Entity.class);
-            if (method != null) {
-                try {
-                    getEntityTexture = MethodHandles.lookup().unreflect(method).asType(GET_TEXTURE_TYPE);
-                } catch (IllegalAccessException e) {
-                    CemLog.LOG.warn("Cannot access getEntityTexture: {}", e.toString());
-                }
-            }
-        }
-        if (getEntityTexture == null || broken) {
-            CemLog.warnOnce("texture-override", "Custom textures are disabled: the entity texture cannot be restored");
-            return false;
-        }
-        return true;
-    }
-
-    /**
-     * Binds the custom texture if a living entity is being rendered.
-     *
-     * @return the texture to rebind after drawing, or {@code null} if nothing was bound
-     */
+    /** @return the texture to bind again after drawing, or {@code null} if nothing was bound */
+    @Nullable
     ResourceLocation bind() {
-        EntityLivingBase entity = RenderContext.getEntity();
-        RenderLivingBase<?> renderer = RenderContext.getRenderer();
-        if (entity == null || renderer == null || getEntityTexture == null || broken) {
+        ResourceLocation previous = RenderState.lastTexture();
+        if (previous == null && RenderContext.getEntity() != null) {
+            previous = EntityTextures.get(RenderContext.getRenderer(), RenderContext.getEntity());
+        }
+        if (previous == null || isOverlay(previous)) {
             return null;
         }
-        ResourceLocation normal;
-        try {
-            normal = (ResourceLocation) getEntityTexture.invokeExact((Render<?>) renderer, (Entity) entity);
-        } catch (Throwable error) {
-            broken = true;
-            CemLog.warnOnce("texture-override-call", "Custom textures disabled: getEntityTexture failed: " + error);
-            return null;
-        }
-        if (normal == null) {
-            return null;
-        }
-        renderer.bindTexture(texture);
-        return normal;
+        Minecraft.getMinecraft().getTextureManager().bindTexture(texture);
+        return previous;
     }
 
-    /** Rebinds the entity's normal texture returned by {@link #bind()}. */
-    void restore(ResourceLocation normal) {
-        RenderLivingBase<?> renderer = RenderContext.getRenderer();
-        if (renderer != null) {
-            renderer.bindTexture(normal);
-        }
+    void restore(ResourceLocation previous) {
+        RenderState.rebind(previous);
+    }
+
+    /** The enchantment glint and the block breaking cracks are drawn over the model as they are. */
+    private static boolean isOverlay(ResourceLocation bound) {
+        String path = bound.getPath();
+        return path.equals(GLINT) || path.startsWith(BREAKING);
     }
 }
