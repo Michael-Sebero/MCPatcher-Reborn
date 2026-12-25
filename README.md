@@ -122,9 +122,103 @@ a clean-room implementation written against the documented file formats.
   `endFadeOut`), `blend`, `rotate`, `speed`, `axis`, `days`, `daysLoop`, `weather`,
   `biomes`, `heights` and `transition`.
 - **Blend modes:** `add`, `subtract`, `multiply`, `dodge`, `burn`, `screen`, `replace`,
-  `overlay` and `alpha`.
-- **Change from OptiFine:** a layer without fade times is always visible. OptiFine rejects
-  such a layer.
+  `overlay` and `alpha` (or `normal`).
+- **Vanilla stars:** hidden in dimensions that have sky layers, as in OptiFine.
+- **Changes from OptiFine:** a layer without fade times is always visible (OptiFine rejects
+  it), and skies also work in the Nether (`world-1`), the End (`world1`) and in the dimensions
+  of other mods (`world<dimension id>`).
+
+#### Sky extensions
+
+These properties add the features of the [Nuit](https://github.com/FlashyReese/nuit) skybox mod
+to the same `sky<M>.properties` files. All are optional, and OptiFine ignores them. Layers are
+drawn in the order of their numbers.
+
+Times are `hh:mm` or a tick (`06:00` is tick 0). Colors are hex (`ff8800`). *Keyframes* are
+`<time>=<value>` pairs separated by spaces; the layer moves smoothly from one to the next and
+from the last back to the first.
+
+**What is drawn**
+
+| Property | Default | Meaning |
+|---|---|---|
+| `type` | `skybox` | `skybox`: the texture `source`. `color`: a plain color. `end`: the vanilla End sky. `decorations`: sun, moon and stars |
+| `color` | `ffffff` | The color of `type=color`; tints the other types |
+| `alpha` | `1.0` | Highest opacity of the layer |
+| `showSun`, `showMoon`, `showStars` | `false` | What `type=decorations` draws |
+| `sun`, `moon` | vanilla | Textures for `type=decorations`; the moon has 4x2 phases |
+
+`blend` defaults to `alpha` for `color` and `end`, and to `add` for the others.
+
+**Animated and partial textures** (`type=skybox`)
+
+| Property | Default | Meaning |
+|---|---|---|
+| `columns`, `rows` | `1` | Frame grid of the texture, read down each column, then left to right |
+| `frameDuration` | `50` | Milliseconds per frame |
+| `frameDuration.<N>` | | Milliseconds for frame `N`, counted from 1 |
+| `interpolate` | `false` | Blend each frame into the next |
+| `region` | `0 0 1 1` | `minU minV maxU maxV`: the part of the 3x2 sky layout that the texture covers |
+
+**Time and rotation**
+
+| Property | Default | Meaning |
+|---|---|---|
+| `clock` | `day` | What drives fades and rotation: `day`, `game` (ignores `/time set`) or a fixed time |
+| `fade` | | Keyframes for the opacity, instead of the four fade times: `fade=06:00=0 07:00=1 18:00=1 19:00=0` |
+| `fadeDuration` | `24000` | Length of the fade cycle in ticks |
+| `rotateMode` | `sun` | `sun` follows the sun, `even` turns at a constant rate. Clocks other than `day` always turn evenly |
+| `rotation` | | Keyframes for the orientation, in degrees around x (east), y (up) and z (south): `rotation=0=0,0,0 12000=0,180,0` |
+| `axis` | `0 0 1` | Also accepts keyframes: `axis=0=0,1,0 12000=0,0,1` |
+| `rotationDuration` | `24000` | Length of the `rotation` and `axis` cycles in ticks |
+
+**Conditions**
+
+| Property | Default | Meaning |
+|---|---|---|
+| `xRange`, `zRange` | | Block positions, written like `heights`. A leading `!` inverts any of the three |
+| `biomes=default` | | Every biome that no other layer of the dimension names |
+| `weather` | `clear` | Also `rain_biome`, `rain_thunder`, `snow`, `snow_thunder`, `dry` and `dry_thunder`: rain or thunder only where the biome has rain, snow or neither |
+| `effects` | | Show only with one of these potion effects; `!blindness` hides the layer with the effect |
+| `visibleUnderwater` | `true` | Whether the layer shows with the camera in water |
+| `showInDenseFog` | `true` | Whether it shows in boss fog and in dimensions with dense fog, such as the Nether |
+| `transitionIn`, `transitionOut` | `transition` | Seconds to appear and disappear when a condition changes |
+
+**Changes to the vanilla sky.** They follow the visibility of the layer, but not its `alpha`, so a
+layer with `alpha=0` can be used only for them.
+
+| Property | Default | Meaning |
+|---|---|---|
+| `hide` | | Any of `sun`, `moon` and `sunset` (the glow and its fog tint) |
+| `fogColor` | | Fog color |
+| `voidOpacity` | `1.0` | Opacity of the plane below the horizon; `0` shows the lower half of the sky texture |
+| `voidColor` | | Color of that plane |
+
+Example: a slowly turning night sky with its own moon, down to the ground.
+
+```properties
+# optifine/sky/world0/sky1.properties
+source=./night.png
+blend=alpha
+fade=18:00=0 19:30=1 04:30=1 06:00=0
+rotateMode=even
+speed=0.5
+hide=moon sunset
+fogColor=0a1020
+voidOpacity=0
+```
+
+```properties
+# optifine/sky/world0/sky2.properties
+type=decorations
+showMoon=true
+moon=./moon.png
+fade=18:00=0 19:30=1 04:30=1 06:00=0
+```
+
+Nuit features without an equivalent: its JSON format (`assets/nuit/sky`), shader overrides, the
+mod API, data-pack clocks, the End flash (not in 1.12), and `overworld` skyboxes, because the
+vanilla sky is always drawn below the layers.
 
 ### Custom GUIs
 
@@ -161,8 +255,8 @@ downloads automatically.
 ./gradlew build
 ```
 
-The mod jar is written to `build/libs/`. `./gradlew coreTest` runs the Minecraft-independent
-tests and `./gradlew runClient` starts a development client.
+The mod jar is written to `build/libs/`. `./gradlew coreTest skyTest` runs the
+Minecraft-independent tests and `./gradlew runClient` starts a development client.
 
 ## License
 

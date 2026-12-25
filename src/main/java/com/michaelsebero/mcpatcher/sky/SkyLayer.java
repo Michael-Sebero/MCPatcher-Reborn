@@ -1,191 +1,309 @@
 package com.michaelsebero.mcpatcher.sky;
 
-import com.michaelsebero.mcpatcher.util.BiomeMatcher;
 import com.michaelsebero.mcpatcher.util.MCPLog;
 import com.michaelsebero.mcpatcher.util.Parse;
 import com.michaelsebero.mcpatcher.util.RangeList;
 import com.michaelsebero.mcpatcher.util.Resources;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.GlStateManager;
-import net.minecraft.client.renderer.Tessellator;
-import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
-import net.minecraft.entity.Entity;
 import net.minecraft.util.ResourceLocation;
-import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
-import org.lwjgl.opengl.GL11;
 
 import javax.annotation.Nullable;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Properties;
 
 /**
- * One sky layer ({@code optifine/sky/world<N>/sky<M>.properties}): a 3x2 cube-map texture drawn
- * around the camera that fades in and out over the day.
+ * One sky layer ({@code optifine/sky/world<N>/sky<M>.properties}). OptiFine's layers are a 3x2
+ * cube-map texture around the camera that fades in and out over the day. The other types and
+ * properties are extensions, see the README.
  */
 final class SkyLayer {
 
     private static final int DAY = 24000;
+    private static final int NONE = -1;
 
-    enum Blend {
-        ALPHA, ADD, SUBTRACT, MULTIPLY, DODGE, BURN, SCREEN, OVERLAY, REPLACE
+    enum Type {
+        SKYBOX, COLOR, END, DECORATIONS
     }
 
-    final ResourceLocation source;
+    final SkyConditions conditions;
+
+    private final Type type;
+    private final ResourceLocation source;
+    private final SpriteSheet sheet;
+    private final SkyRegion region;
+    private final SkyPainter.Blend blend;
+    private final int color;
+    private final float alpha;
+
+    private final SkyClock clock;
+    @Nullable
+    private final Keyframes fade;
     private final boolean timed;
-    private final int startFadeIn;
-    private final int endFadeIn;
-    private final int startFadeOut;
-    private final int endFadeOut;
-    private final Blend blend;
-    private final boolean rotate;
-    private final float speed;
-    private final float[] axis;
+    private int startFadeIn;
+    private int endFadeIn;
+    private int startFadeOut;
+    private int endFadeOut;
     @Nullable
     private final RangeList days;
     private final int daysLoop;
-    private final boolean clear;
-    private final boolean rain;
-    private final boolean thunder;
-    @Nullable
-    private final BiomeMatcher biomes;
-    @Nullable
-    private final RangeList heights;
-    private final float transition;
 
-    private float smoothPosition = -1.0F;
-    private long lastSmoothTime;
-    private World lastWorld;
+    private final boolean rotate;
+    private final boolean evenRotation;
+    private final float speed;
+    private final Keyframes axis;
+    @Nullable
+    private final Keyframes rotation;
 
-    private SkyLayer(ResourceLocation source, boolean timed, int startFadeIn, int endFadeIn, int startFadeOut,
-                     int endFadeOut, Blend blend, boolean rotate, float speed, float[] axis, @Nullable RangeList days,
-                     int daysLoop, boolean clear, boolean rain, boolean thunder, @Nullable BiomeMatcher biomes,
-                     @Nullable RangeList heights, float transition) {
-        this.source = source;
-        this.timed = timed;
-        this.startFadeIn = startFadeIn;
-        this.endFadeIn = endFadeIn;
-        this.startFadeOut = startFadeOut;
-        this.endFadeOut = endFadeOut;
-        this.blend = blend;
-        this.rotate = rotate;
-        this.speed = speed;
-        this.axis = axis;
-        this.days = days;
-        this.daysLoop = daysLoop;
-        this.clear = clear;
-        this.rain = rain;
-        this.thunder = thunder;
-        this.biomes = biomes;
-        this.heights = heights;
-        this.transition = transition;
+    private final boolean showSun;
+    private final boolean showMoon;
+    private final boolean showStars;
+    private final ResourceLocation sun;
+    private final ResourceLocation moon;
+
+    final boolean hideSun;
+    final boolean hideMoon;
+    final boolean hideSunset;
+    final int fogColor;
+    final int voidColor;
+    final float voidOpacity;
+
+    private float visibility;
+
+    private SkyLayer(ResourceLocation file, Properties p) {
+        type = option(p, "type", Type.class, Type.SKYBOX);
+        source = texture(file, p, "source", Resources.baseName(file.getPath()) + ".png");
+        sheet = sheet(p);
+        region = p.containsKey("region") ? SkyRegion.parse(p.getProperty("region")) : SkyRegion.FULL;
+        blend = blend(file, p);
+        color = Parse.color(p.getProperty("color"), 0xFFFFFF);
+        alpha = unit(p, "alpha", 1.0F);
+
+        clock = p.containsKey("clock") ? SkyClock.parse(lower(p, "clock")) : SkyClock.DAY;
+        fade = p.containsKey("fade")
+                ? Keyframes.parse(p.getProperty("fade"), 1, positive(p, "fadeDuration", DAY)) : null;
+        timed = fade == null && readFadeTimes(p);
+        days = RangeList.parse(p.getProperty("days"));
+        int loop = Parse.integer(p.getProperty("daysLoop"), 8);
+        daysLoop = loop > 0 ? loop : 8;
+
+        rotate = Parse.bool(p.getProperty("rotate"), type != Type.END);
+        evenRotation = clock != SkyClock.DAY || evenRotation(p);
+        speed = Parse.decimal(p.getProperty("speed"), 1.0F);
+        if (speed < 0.0F) {
+            throw new IllegalArgumentException("invalid speed " + speed);
+        }
+        int rotationDuration = positive(p, "rotationDuration", DAY);
+        axis = axis(p, rotationDuration);
+        rotation = p.containsKey("rotation")
+                ? Keyframes.parse(p.getProperty("rotation"), 3, rotationDuration) : null;
+
+        showSun = Parse.bool(p.getProperty("showSun"), false);
+        showMoon = Parse.bool(p.getProperty("showMoon"), false);
+        showStars = Parse.bool(p.getProperty("showStars"), false);
+        sun = texture(file, p, "sun", "textures/environment/sun.png");
+        moon = texture(file, p, "moon", "textures/environment/moon_phases.png");
+
+        String[] hidden = Parse.tokens(lower(p, "hide"));
+        hideSun = contains(hidden, "sun");
+        hideMoon = contains(hidden, "moon");
+        hideSunset = contains(hidden, "sunset");
+        fogColor = Parse.color(p.getProperty("fogColor"), NONE);
+        voidColor = Parse.color(p.getProperty("voidColor"), NONE);
+        voidOpacity = unit(p, "voidOpacity", 1.0F);
+
+        conditions = new SkyConditions(file, p);
     }
 
+    /** @return the layer, or {@code null} if the file is invalid */
     @Nullable
     static SkyLayer parse(ResourceLocation file, Properties p) {
-        String base = Resources.baseName(file.getPath());
-        ResourceLocation source = Resources.resolve(p.getProperty("source", base + ".png"), file, ".png");
-        if (!Resources.exists(source)) {
-            MCPLog.warn("{}: sky texture {} not found", file, source);
+        SkyLayer layer;
+        try {
+            layer = new SkyLayer(file, p);
+        } catch (IllegalArgumentException e) {
+            MCPLog.warn("{}: {}", file, e.getMessage());
             return null;
         }
-        int startFadeIn = Parse.timeOfDay(p.getProperty("startFadeIn"), -1);
-        int endFadeIn = Parse.timeOfDay(p.getProperty("endFadeIn"), -1);
-        int startFadeOut = Parse.timeOfDay(p.getProperty("startFadeOut"), -1);
-        int endFadeOut = Parse.timeOfDay(p.getProperty("endFadeOut"), -1);
-        boolean timed = startFadeIn >= 0 || endFadeIn >= 0 || endFadeOut >= 0;
-        if (timed) {
-            if (startFadeIn < 0 || endFadeIn < 0 || endFadeOut < 0) {
-                MCPLog.warn("{}: startFadeIn, endFadeIn and endFadeOut are all required", file);
-                return null;
-            }
-            int fadeIn = norm(endFadeIn - startFadeIn);
-            if (startFadeOut < 0) {
-                startFadeOut = norm(endFadeOut - fadeIn);
-                if (between(startFadeOut, startFadeIn, endFadeIn)) {
-                    startFadeOut = endFadeIn;
-                }
-            }
-            int sum = fadeIn + norm(startFadeOut - endFadeIn) + norm(endFadeOut - startFadeOut)
-                    + norm(startFadeIn - endFadeOut);
-            if (sum != DAY) {
-                MCPLog.warn("{}: fade times do not add up to a full day ({})", file, sum);
-                return null;
-            }
-        }
-        Blend blend = Blend.ADD;
-        String b = p.getProperty("blend");
-        if (b != null) {
-            try {
-                blend = Blend.valueOf(b.trim().toUpperCase(Locale.ROOT));
-            } catch (IllegalArgumentException e) {
-                MCPLog.warn("{}: unknown blend '{}'", file, b);
-            }
-        }
-        float speed = Parse.decimal(p.getProperty("speed"), 1.0F);
-        if (speed < 0.0F) {
-            MCPLog.warn("{}: invalid speed {}", file, speed);
+        if (layer.type == Type.SKYBOX && !Resources.exists(layer.source)) {
+            MCPLog.warn("{}: sky texture {} not found", file, layer.source);
             return null;
         }
-        float[] axis = {1.0F, 0.0F, 0.0F};
-        String[] axisTokens = Parse.tokens(p.getProperty("axis"));
-        if (axisTokens.length == 3) {
-            // OptiFine order: x y z, but the cube is drawn in a rotated frame
-            float x = Parse.decimal(axisTokens[0], 0.0F);
-            float y = Parse.decimal(axisTokens[1], 0.0F);
-            float z = Parse.decimal(axisTokens[2], 0.0F);
-            if (x * x + y * y + z * z > 1.0E-6F) {
-                axis = new float[]{z, y, -x};
-            }
-        }
-        int daysLoop = Parse.integer(p.getProperty("daysLoop"), 8);
-        if (daysLoop <= 0) {
-            daysLoop = 8;
-        }
-        String weather = p.getProperty("weather", "clear").toLowerCase(Locale.ROOT);
-        String days = p.getProperty("days");
-        String heights = p.getProperty("heights");
-        String biomes = p.getProperty("biomes");
-        return new SkyLayer(source, timed, startFadeIn, endFadeIn, startFadeOut, endFadeOut, blend,
-                Parse.bool(p.getProperty("rotate"), true), speed, axis,
-                days == null ? null : RangeList.parse(days), daysLoop,
-                weather.contains("clear"), weather.contains("rain"), weather.contains("thunder"),
-                biomes == null ? null : BiomeMatcher.parse(biomes),
-                heights == null ? null : RangeList.parse(heights),
-                Math.max(0.0F, Parse.decimal(p.getProperty("transition"), 1.0F)));
+        return layer;
     }
 
-    private static int norm(int time) {
-        return Math.floorMod(time, DAY);
+    // ---------------------------------------------------------------- parsing
+
+    private static String lower(Properties p, String key) {
+        return p.getProperty(key, "").trim().toLowerCase(Locale.ROOT);
+    }
+
+    private static <E extends Enum<E>> E option(Properties p, String key, Class<E> values, E fallback) {
+        String value = lower(p, key);
+        if (value.isEmpty()) {
+            return fallback;
+        }
+        try {
+            return Enum.valueOf(values, value.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("unknown " + key + " '" + value + "'");
+        }
+    }
+
+    private SkyPainter.Blend blend(ResourceLocation file, Properties p) {
+        SkyPainter.Blend fallback = type == Type.COLOR || type == Type.END
+                ? SkyPainter.Blend.ALPHA : SkyPainter.Blend.ADD;
+        if (lower(p, "blend").equals("normal")) {
+            return SkyPainter.Blend.ALPHA;
+        }
+        try {
+            return option(p, "blend", SkyPainter.Blend.class, fallback);
+        } catch (IllegalArgumentException e) {
+            MCPLog.warn("{}: {}", file, e.getMessage());
+            return fallback;
+        }
+    }
+
+    private static ResourceLocation texture(ResourceLocation file, Properties p, String key, String fallback) {
+        return Resources.resolve(p.getProperty(key, fallback), file, ".png");
+    }
+
+    private static float unit(Properties p, String key, float fallback) {
+        return Math.max(0.0F, Math.min(1.0F, Parse.decimal(p.getProperty(key), fallback)));
+    }
+
+    private static int positive(Properties p, String key, int fallback) {
+        int value = Parse.integer(p.getProperty(key), fallback);
+        if (value <= 0) {
+            throw new IllegalArgumentException(key + " must be 1 or more");
+        }
+        return value;
+    }
+
+    private static boolean contains(String[] tokens, String token) {
+        for (String t : tokens) {
+            if (t.equals(token)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static SpriteSheet sheet(Properties p) {
+        int columns = positive(p, "columns", 1);
+        int rows = positive(p, "rows", 1);
+        if ((long) columns * rows > 65536L) {
+            throw new IllegalArgumentException("too many animation frames");
+        }
+        if (columns * rows == 1) {
+            return SpriteSheet.STILL;
+        }
+        Map<Integer, Long> durations = new HashMap<>();
+        for (int i = 1; i <= columns * rows; i++) {
+            if (p.containsKey("frameDuration." + i)) {
+                durations.put(i, (long) positive(p, "frameDuration." + i, 1));
+            }
+        }
+        return new SpriteSheet(columns, rows, positive(p, "frameDuration", 50), durations,
+                Parse.bool(p.getProperty("interpolate"), false));
+    }
+
+    private static boolean evenRotation(Properties p) {
+        String mode = lower(p, "rotateMode");
+        if (!mode.isEmpty() && !mode.equals("sun") && !mode.equals("even")) {
+            throw new IllegalArgumentException("unknown rotateMode '" + mode + "'");
+        }
+        return mode.equals("even");
+    }
+
+    private static Keyframes axis(Properties p, int duration) {
+        String text = p.getProperty("axis");
+        if (text != null && text.indexOf('=') >= 0) {
+            return Keyframes.parse(text, 3, duration);
+        }
+        String[] tokens = Parse.tokens(text);
+        if (tokens.length == 3) {
+            float x = Parse.decimal(tokens[0], 0.0F);
+            float y = Parse.decimal(tokens[1], 0.0F);
+            float z = Parse.decimal(tokens[2], 0.0F);
+            if (x * x + y * y + z * z > 1.0E-6F) {
+                return Keyframes.constant(x, y, z);
+            }
+        }
+        return Keyframes.constant(0.0F, 0.0F, 1.0F);
+    }
+
+    /** @return whether the layer has OptiFine's fade times */
+    private boolean readFadeTimes(Properties p) {
+        startFadeIn = Parse.timeOfDay(p.getProperty("startFadeIn"), -1);
+        endFadeIn = Parse.timeOfDay(p.getProperty("endFadeIn"), -1);
+        startFadeOut = Parse.timeOfDay(p.getProperty("startFadeOut"), -1);
+        endFadeOut = Parse.timeOfDay(p.getProperty("endFadeOut"), -1);
+        if (startFadeIn < 0 && endFadeIn < 0 && endFadeOut < 0) {
+            return false;
+        }
+        if (startFadeIn < 0 || endFadeIn < 0 || endFadeOut < 0) {
+            throw new IllegalArgumentException("startFadeIn, endFadeIn and endFadeOut are all required");
+        }
+        int fadeIn = norm(endFadeIn - startFadeIn);
+        if (startFadeOut < 0) {
+            startFadeOut = norm(endFadeOut - fadeIn);
+            if (between(startFadeOut, startFadeIn, endFadeIn)) {
+                startFadeOut = endFadeIn;
+            }
+        }
+        int sum = fadeIn + norm(startFadeOut - endFadeIn) + norm(endFadeOut - startFadeOut)
+                + norm(startFadeIn - endFadeOut);
+        if (sum != DAY) {
+            throw new IllegalArgumentException("fade times do not add up to a full day (" + sum + ")");
+        }
+        return true;
+    }
+
+    private static int norm(long time) {
+        return (int) Math.floorMod(time, (long) DAY);
     }
 
     private static boolean between(int time, int start, int end) {
         return start <= end ? time >= start && time <= end : time >= start || time <= end;
     }
 
-    boolean isActive(World world, int timeOfDay) {
-        if (world != lastWorld) {
-            lastWorld = world;
-            smoothPosition = -1.0F;
+    // ---------------------------------------------------------------- visibility
+
+    /** Works out how visible the layer is in this frame, 0-1. Called once per frame. */
+    float update(World world, List<SkyLayer> layers, float partialTicks) {
+        float strength = conditions.strength(world, layers, partialTicks);
+        long time = clock.ticks(world);
+        visibility = isActive(world, norm(time)) ? strength * fade(time) : 0.0F;
+        if (visibility < 1.0E-4F) {
+            visibility = 0.0F;
         }
+        return visibility;
+    }
+
+    private boolean isActive(World world, int timeOfDay) {
         if (timed && between(timeOfDay, endFadeOut, startFadeIn) && endFadeOut != startFadeIn) {
             return false;
         }
-        if (days != null) {
-            long t = world.getWorldTime() - (timed ? startFadeIn : 0);
-            long loop = (long) DAY * daysLoop;
-            t = Math.floorMod(t, loop);
-            int day = (int) (t / DAY);
-            return days.contains(day % daysLoop);
+        if (days == null) {
+            return true;
         }
-        return true;
+        long time = Math.floorMod(world.getWorldTime() - (timed ? startFadeIn : 0), (long) DAY * daysLoop);
+        return days.contains((int) (time / DAY));
     }
 
-    private float fade(int timeOfDay) {
+    private float fade(long time) {
+        if (fade != null) {
+            return Math.max(0.0F, Math.min(1.0F, fade.at(time)[0]));
+        }
         if (!timed) {
             return 1.0F;
         }
+        int timeOfDay = norm(time);
         if (between(timeOfDay, startFadeIn, endFadeIn)) {
             int length = norm(endFadeIn - startFadeIn);
             return length == 0 ? 1.0F : (float) norm(timeOfDay - startFadeIn) / length;
@@ -200,143 +318,86 @@ final class SkyLayer {
         return 0.0F;
     }
 
-    private float weather(float rainStrength, float thunderStrength) {
-        float f = 0.0F;
-        if (clear) {
-            f += 1.0F - rainStrength;
-        }
-        if (rain) {
-            f += rainStrength - thunderStrength;
-        }
-        if (thunder) {
-            f += thunderStrength;
-        }
-        return Math.max(0.0F, Math.min(1.0F, f));
-    }
+    // ---------------------------------------------------------------- drawing
 
-    private float position(World world) {
-        if (biomes == null && heights == null) {
-            return 1.0F;
-        }
-        Entity viewer = Minecraft.getMinecraft().getRenderViewEntity();
-        float target = 0.0F;
-        if (viewer != null) {
-            BlockPos pos = new BlockPos(viewer);
-            boolean ok = (biomes == null || biomes.matches(world.getBiome(pos)))
-                    && (heights == null || heights.contains(pos.getY()));
-            target = ok ? 1.0F : 0.0F;
-        }
-        long now = System.currentTimeMillis();
-        if (smoothPosition < 0.0F || transition <= 0.0F) {
-            smoothPosition = target;
-        } else {
-            float step = (now - lastSmoothTime) / 1000.0F / transition;
-            if (smoothPosition < target) {
-                smoothPosition = Math.min(target, smoothPosition + step);
-            } else {
-                smoothPosition = Math.max(target, smoothPosition - step);
-            }
-        }
-        lastSmoothTime = now;
-        return smoothPosition;
-    }
-
-    void render(World world, int timeOfDay, float celestialAngle, float rainStrength, float thunderStrength) {
-        float brightness = position(world) * weather(rainStrength, thunderStrength) * fade(timeOfDay);
-        brightness = Math.max(0.0F, Math.min(1.0F, brightness));
+    /** Draws the layer. The model-view matrix has vanilla's quarter turn for the sun applied. */
+    void render(World world, float partialTicks) {
+        float brightness = visibility * alpha;
         if (brightness < 1.0E-4F) {
             return;
         }
-        Minecraft.getMinecraft().getTextureManager().bindTexture(source);
-        setupBlend(blend, brightness);
+        float red = (color >> 16 & 255) / 255.0F;
+        float green = (color >> 8 & 255) / 255.0F;
+        float blue = (color & 255) / 255.0F;
         GlStateManager.pushMatrix();
-        if (rotate) {
-            float offset = 0.0F;
-            if (speed != Math.round(speed)) {
-                long day = (world.getWorldTime() + 18000L) / DAY;
-                offset = (float) ((day * (double) (speed % 1.0F)) % 1.0);
-            }
-            GlStateManager.rotate(360.0F * (offset + celestialAngle * speed), axis[0], axis[1], axis[2]);
-        }
-        Tessellator tessellator = Tessellator.getInstance();
-        GlStateManager.rotate(90.0F, 1.0F, 0.0F, 0.0F);
-        GlStateManager.rotate(-90.0F, 0.0F, 0.0F, 1.0F);
-        side(tessellator, 4);
-        GlStateManager.pushMatrix();
-        GlStateManager.rotate(90.0F, 1.0F, 0.0F, 0.0F);
-        side(tessellator, 1);
-        GlStateManager.popMatrix();
-        GlStateManager.pushMatrix();
-        GlStateManager.rotate(-90.0F, 1.0F, 0.0F, 0.0F);
-        side(tessellator, 0);
-        GlStateManager.popMatrix();
-        GlStateManager.rotate(90.0F, 0.0F, 0.0F, 1.0F);
-        side(tessellator, 5);
-        GlStateManager.rotate(90.0F, 0.0F, 0.0F, 1.0F);
-        side(tessellator, 2);
-        GlStateManager.rotate(90.0F, 0.0F, 0.0F, 1.0F);
-        side(tessellator, 3);
-        GlStateManager.popMatrix();
-    }
-
-    private static void side(Tessellator tessellator, int side) {
-        BufferBuilder buffer = tessellator.getBuffer();
-        double u = side % 3 / 3.0;
-        double v = side / 3 / 2.0;
-        buffer.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX);
-        buffer.pos(-100.0, -100.0, -100.0).tex(u, v).endVertex();
-        buffer.pos(-100.0, -100.0, 100.0).tex(u, v + 0.5).endVertex();
-        buffer.pos(100.0, -100.0, 100.0).tex(u + 1.0 / 3.0, v + 0.5).endVertex();
-        buffer.pos(100.0, -100.0, -100.0).tex(u + 1.0 / 3.0, v).endVertex();
-        tessellator.draw();
-    }
-
-    static void setupBlend(Blend blend, float brightness) {
-        if (blend == Blend.REPLACE) {
-            GlStateManager.enableAlpha();
-            GlStateManager.disableBlend();
-            GlStateManager.color(1.0F, 1.0F, 1.0F, brightness);
-            GlStateManager.enableTexture2D();
-            return;
-        }
-        GlStateManager.disableAlpha();
-        GlStateManager.enableBlend();
-        switch (blend) {
-            case ALPHA:
-                GlStateManager.blendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
-                GlStateManager.color(1.0F, 1.0F, 1.0F, brightness);
+        turn(world, partialTicks);
+        switch (type) {
+            case COLOR:
+                SkyPainter.setup(blend, brightness, red, green, blue);
+                SkyPainter.solidBox();
                 break;
-            case ADD:
-                GlStateManager.blendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE);
-                GlStateManager.color(1.0F, 1.0F, 1.0F, brightness);
+            case END:
+                float dim = 40.0F / 255.0F;
+                SkyPainter.setup(blend, brightness, red * dim, green * dim, blue * dim);
+                SkyPainter.endBox();
                 break;
-            case SUBTRACT:
-                GlStateManager.blendFunc(GL11.GL_ONE_MINUS_DST_COLOR, GL11.GL_ZERO);
-                GlStateManager.color(brightness, brightness, brightness, 1.0F);
-                break;
-            case MULTIPLY:
-                GlStateManager.blendFunc(GL11.GL_DST_COLOR, GL11.GL_ONE_MINUS_SRC_ALPHA);
-                GlStateManager.color(brightness, brightness, brightness, brightness);
-                break;
-            case DODGE:
-                GlStateManager.blendFunc(GL11.GL_ONE, GL11.GL_ONE);
-                GlStateManager.color(brightness, brightness, brightness, 1.0F);
-                break;
-            case BURN:
-                GlStateManager.blendFunc(GL11.GL_ZERO, GL11.GL_ONE_MINUS_SRC_COLOR);
-                GlStateManager.color(brightness, brightness, brightness, 1.0F);
-                break;
-            case SCREEN:
-                GlStateManager.blendFunc(GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_COLOR);
-                GlStateManager.color(brightness, brightness, brightness, 1.0F);
-                break;
-            case OVERLAY:
-                GlStateManager.blendFunc(GL11.GL_DST_COLOR, GL11.GL_SRC_COLOR);
-                GlStateManager.color(brightness, brightness, brightness, 1.0F);
+            case DECORATIONS:
+                SkyPainter.setup(blend, brightness, red, green, blue);
+                if (showSun) {
+                    SkyPainter.sun(sun);
+                }
+                if (showMoon) {
+                    SkyPainter.moon(moon, world.getMoonPhase());
+                }
+                float stars = showStars ? world.getStarBrightness(partialTicks) : 0.0F;
+                if (stars > 0.0F) {
+                    SkyPainter.setup(blend, brightness * stars, red * stars, green * stars, blue * stars);
+                    GlStateManager.disableTexture2D();
+                    ((StarRenderer) Minecraft.getMinecraft().renderGlobal).mcpatcher$drawStars();
+                    GlStateManager.enableTexture2D();
+                }
                 break;
             default:
+                SkyPainter.setup(blend, brightness, red, green, blue);
+                SkyPainter.texturedBox(source, region, sheet,
+                        (world.getTotalWorldTime() + (double) partialTicks) * 50.0);
                 break;
         }
-        GlStateManager.enableTexture2D();
+        GlStateManager.popMatrix();
+    }
+
+    private void turn(World world, float partialTicks) {
+        double time = clock.smoothTicks(world, partialTicks);
+        if (rotate && speed > 0.0F) {
+            float[] a = axis.at(time);
+            if (a[0] * a[0] + a[1] * a[1] + a[2] * a[2] > 1.0E-6F) {
+                rotate(evenRotation ? evenAngle(time) : sunAngle(world, partialTicks), a[0], a[1], a[2]);
+            }
+        }
+        if (rotation != null) {
+            float[] r = rotation.at(time);
+            rotate(r[2], 0.0F, 0.0F, 1.0F);
+            rotate(r[1], 0.0F, 1.0F, 0.0F);
+            rotate(r[0], 1.0F, 0.0F, 0.0F);
+        }
+    }
+
+    /** Rotates around an axis given in world directions (x east, y up, z south). */
+    private static void rotate(float angle, float x, float y, float z) {
+        GlStateManager.rotate(angle, z, y, -x);
+    }
+
+    /** One turn per day at speed 1, upright at noon like the sun. */
+    private float evenAngle(double time) {
+        return (float) ((time - 6000.0) / DAY * speed % 1.0 * 360.0);
+    }
+
+    private float sunAngle(World world, float partialTicks) {
+        float offset = 0.0F;
+        if (speed != Math.round(speed)) {
+            long day = (world.getWorldTime() + 18000L) / DAY;
+            offset = (float) (day * (double) (speed % 1.0F) % 1.0);
+        }
+        return 360.0F * (offset + world.getCelestialAngle(partialTicks) * speed);
     }
 }

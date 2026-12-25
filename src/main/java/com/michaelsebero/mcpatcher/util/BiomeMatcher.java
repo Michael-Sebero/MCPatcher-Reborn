@@ -74,6 +74,11 @@ public final class BiomeMatcher {
         return name.replace(" ", "").replace("_", "").toLowerCase(Locale.ROOT);
     }
 
+    /** @return whether the list names the biome, no matter if the list is inverted */
+    public boolean names(@Nullable Biome biome) {
+        return biome != null && biomes.contains(biome);
+    }
+
     public boolean matches(@Nullable Biome biome) {
         boolean contained = biome != null && biomes.contains(biome);
         return inverted != contained;

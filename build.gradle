@@ -117,7 +117,15 @@ def coreTest = tasks.register('coreTest', JavaExec) {
     mainClass = 'com.michaelsebero.mcpatcher.cem.core.CoreTestRunner'
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(8) }
 }
-tasks.named('check') { dependsOn coreTest }
+def skyTest = tasks.register('skyTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs the custom sky tests.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.michaelsebero.mcpatcher.sky.SkyTestRunner'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(8) }
+}
+tasks.named('check') { dependsOn coreTest, skyTest }
 
 // No JUnit tests exist; the standard test task would otherwise fail on Gradle 9+.
 tasks.named('test', Test) { failOnNoDiscoveredTests = false }

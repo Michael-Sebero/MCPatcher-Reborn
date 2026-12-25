@@ -53,6 +53,7 @@ import java.util.UUID;
  * Besides entity ids the list takes {@code bed}, {@code player}, {@code player_slim} and
  * {@code hand} (the first-person arm). {@code +armor} after an id adds enchanted armor and, on
  * players, stuck arrows; {@code +pumpkin} puts a pumpkin on the head.
+ * {@code sky@<dimension>@<time>} looks around high above the ground, for custom skies.
  * <p>
  * Optional: {@code -Dmcpatcher.devScene.walk=true} leaves the AI on so walk animations show;
  * {@code -Dmcpatcher.devScene.shots=front,3q} takes only the named shots;
@@ -79,6 +80,17 @@ public final class DevScene {
             {-1.2, 1.0, 2.8, -45.0F, 18.0F, "baby"},
     };
 
+    /** Directions for {@code sky} entries: yaw, pitch, suffix. */
+    private static final Object[][] SKY_VIEWS = {
+            {180.0F, -15.0F, "north"},
+            {-90.0F, -15.0F, "east"},
+            {0.0F, -15.0F, "south"},
+            {90.0F, -15.0F, "west"},
+            {180.0F, -90.0F, "up"},
+            {180.0F, 60.0F, "down"},
+    };
+
+    /** x, y, z, yaw, pitch, name and, for skies, dimension and time of day. */
     private final List<Object[]> cameras = new ArrayList<>();
 
     private final List<String> mobs = new ArrayList<>();
@@ -94,14 +106,32 @@ public final class DevScene {
     private volatile double originZ;
 
     private DevScene(String list, boolean walk, List<String> shots) {
+        List<String[]> skies = new ArrayList<>();
         for (String id : list.split(",")) {
             if (HAND.equals(id.trim())) {
                 hand = true;
+            } else if (id.trim().startsWith("sky@")) {
+                skies.add(id.trim().split("@"));
             } else if (!id.trim().isEmpty()) {
                 mobs.add(id.trim());
             }
         }
         this.walk = walk;
+        if (!mobs.isEmpty() || hand) {
+            addMobCameras(shots);
+        }
+        for (String[] sky : skies) {
+            for (Object[] view : SKY_VIEWS) {
+                if (shots.isEmpty() || shots.contains((String) view[2])) {
+                    cameras.add(new Object[]{0.0, 196.0, 0.0, view[0], view[1],
+                            "sky" + sky[1].replace('-', 'm') + "-" + sky[2] + "-" + view[2],
+                            Integer.valueOf(sky[1]), Long.valueOf(sky[2])});
+                }
+            }
+        }
+    }
+
+    private void addMobCameras(List<String> shots) {
         double centre = (mobs.size() - 1) * 3.0 / 2.0;
         for (Object[] group : GROUP_CAMERAS) {
             cameras.add(new Object[]{centre + (Double) group[0], group[1], group[2], group[3], group[4], group[5]});
@@ -127,6 +157,17 @@ public final class DevScene {
 
     private boolean showsHand() {
         return HAND.equals(cameras.get(Math.min(camera, cameras.size() - 1))[5]);
+    }
+
+    private boolean isSky() {
+        return cameras.get(Math.min(camera, cameras.size() - 1)).length > 6;
+    }
+
+    /** Whether the time or dimension just changed, which has to load and fade in first. */
+    private boolean isNewSky() {
+        String name = (String) cameras.get(camera)[5];
+        return camera == 0 || !((String) cameras.get(camera - 1)[5])
+                .startsWith(name.substring(0, name.lastIndexOf('-') + 1));
     }
 
     /** The list entry without {@code +armor} or {@code +pumpkin}. */
@@ -199,9 +240,10 @@ public final class DevScene {
                 break;
             case 3:
                 place(mc);
-                if (ticks == 30) {
+                int delay = !isSky() ? 30 : isNewSky() ? 80 : 10;
+                if (ticks == delay) {
                     shotRequested = true;
-                } else if (ticks > 32 && !shotRequested) {
+                } else if (ticks > delay + 2 && !shotRequested) {
                     camera++;
                     ticks = 0;
                     if (camera >= cameras.size() && compare) {
@@ -329,6 +371,13 @@ public final class DevScene {
                         player.setGameType(mode);
                     }
                     player.capabilities.isFlying = true;
+                    if (preset.length > 6) {
+                        server.getWorld(0).setWorldTime((Long) preset[7]);
+                        if (player.dimension != (Integer) preset[6]) {
+                            player.changeDimension((Integer) preset[6], (world, entity, rotation) ->
+                                    entity.setLocationAndAngles(x, y, z, yaw, pitch));
+                        }
+                    }
                     player.connection.setPlayerLocation(x, y, z, yaw, pitch);
                 }
             });
